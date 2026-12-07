@@ -121,14 +121,14 @@ gradient (&ldquo;dying ReLUs&rdquo;), and with 100 layers this varies a lot duri
 <li><b>ELU + He init:</b> no vanishing, but the output std grows from 1 to ~6 over the 100 layers and the gradients are
 large (~50) &ndash; a mild <i>exploding</i> effect. It still learns (72%) but jumps around in epoch 2.</li>
 <li><b>SELU + LeCun init + standardized inputs:</b> self-normalizing &ndash; the outputs keep mean ~0 and std ~1 through
-all 100 layers (flat red line), so neither vanishing nor exploding. It trains the most stably and is the best (77%).</li>
+all 100 layers (flat red line), so the signal neither vanishes nor explodes. The gradients still grow towards the first layers (2.4 in layer 100, 97 in layer 1), but it trains the most stably and is the best (77%).</li>
 </ul>
 <p>So for very deep plain networks the activation function and a matching initialization decide if the net can be
 trained at all. 5 epochs with SGD lr 0.001 are few; all nets would improve with more epochs, but the order stays.</p>"""
 
 TEXTS["BN_TEXT"] = """<p><b>Batch Normalization:</b> with BN the best learning rate is ~20&times; higher (1.9e-3 vs 9.6e-5):
 BN keeps the inputs of every layer normalized, so bigger steps don't make the 20-layer net unstable. BN reached a
-higher accuracy (46.0% vs 44.0% test) and its validation accuracy is higher from the first epoch. But one epoch is
+higher accuracy (46.0% vs 44.0% test) and its validation accuracy starts higher (37% vs 33% after epoch 1); the curves are close in epochs 3&ndash;5, then BN stays ahead. But one epoch is
 ~1.5&times; slower (9.9 vs 6.5 s on this CPU), because of the extra BN computations, and here it also needed more
 epochs before early stopping, so in total time it was not faster. Both models overfit after ~6&ndash;8 epochs
 (train loss keeps falling, val loss goes up): a dense net on raw pixels can't get much over ~45% on CIFAR-10.
@@ -139,7 +139,7 @@ TEXTS["OPT_TEXT"] = """<ul>
 <li><b>SGD</b> is the slowest: training loss decreases slowly and after 15 epochs it is still the worst (40%).
 Each step only follows the current gradient with a small learning rate.</li>
 <li><b>Momentum</b> adds a &ldquo;velocity&rdquo; (keeps 90% of the previous step), so it moves faster through flat
-areas: +5% over SGD with the same learning rate. <b>Nesterov</b> calculates the gradient a bit ahead in the direction
+areas: +4.6% over SGD with a similar learning rate. <b>Nesterov</b> calculates the gradient a bit ahead in the direction
 of the momentum, which corrects the step earlier &ndash; a bit better than Momentum (46.4%).</li>
 <li><b>AdaGrad</b> gives each weight its own learning rate, scaled down by all past squared gradients. It started the
 slowest of the adaptive ones and its training loss flattens, because the scaling only grows (the effective learning
@@ -149,7 +149,7 @@ improving steadily.</li>
 started to overfit, early stopping ended at epoch 12. <b>Nadam</b> = Adam + Nesterov: the lowest training loss and
 the best test accuracy (46.9%).</li>
 </ul>
-<p>In short: adaptive optimizers (RMSProp, Adam, Nadam) and Nesterov converge fastest; plain SGD needs many more
+<p>In short: Nadam, Nesterov and Adam were the best, RMSProp ended at about Momentum&rsquo;s level; plain SGD needs many more
 epochs. The time per epoch is almost the same for all (4&ndash;7 s), because computing the gradient dominates; SGD
 is the cheapest per step because it stores no extra values per weight.</p>"""
 
@@ -171,7 +171,7 @@ plain_txt = text_of(code, "lr_plain = find_lr(")
 bn_txt = text_of(code, "lr_bn = find_lr(")
 bn_table = bn_txt[bn_txt.index("         | lr"):].strip()
 opt_table = text_of(code, 'print("optimizer | lr').strip()
-lr_lines = "\n".join(l for l in (plain_txt + bn_txt).splitlines() if "starts to rise" in l)
+lr_lines = "\n".join(l for l in (plain_txt + bn_txt).splitlines() if "lowest loss at lr" in l)
 tb = {k: base64.b64encode(open(os.path.join(HERE, f"tensorboard_{k}.png"), "rb").read()).decode()
       for k in ["mnist", "cifar"] if os.path.exists(os.path.join(HERE, f"tensorboard_{k}.png"))}
 

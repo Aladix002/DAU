@@ -116,7 +116,7 @@ The validation loss is still a little lower at the end and is not going up, so t
 <div class="cols"><div>{pre(step5)}</div><div>{pre(step6)}
 <p><b>Accuracy 47.7 % &rarr; 83.3 %.</b> The adapter is only 1.9 MB (the base model ~270 MB) and the reloaded
 model gives the same accuracy. Clear reviews (also the two from Lab 1 and the Slovak one) are correct.
-The model is fooled by irony (&ldquo;masterpiece &hellip; fell asleep twice&rdquo;) and negation (&ldquo;not boring&rdquo;).
+The ironic review (&ldquo;masterpiece &hellip; fell asleep twice&rdquo;) is correctly negative, probably thanks to &ldquo;fell asleep&rdquo;, but the negation &ldquo;not boring&rdquo; fools the model.
 &ldquo;The bus leaves at eight.&rdquo; gets &ldquo;positive&rdquo; &ndash; it can only choose one of the two labels.
 It still knows that Paris is the capital of France, so it has not forgotten this.</p></div></div>
 
@@ -125,7 +125,7 @@ It still knows that Paris is the capital of France, so it has not forgotten this
 <div class="imgs">{"".join(img(b, "15.5%") for b in images_of("for r in [1, 8, 64]") + images_of("my_experiment ="))}</div>
 <p><b>Rank (left, plots 1&ndash;3):</b> r = 1 &rarr; 8 gives +9 %, but r = 8 &rarr; 64 (8&times; more parameters) only +2.7 %.
 The training time stays the same, because most of the work is in the frozen base model. r = 8 is a good compromise.
-<b>Number of training reviews (right, plots 4&ndash;6):</b> 100 reviews (6 steps) are not enough &ndash; the model learns
+<b>Number of training reviews (right, plots 4&ndash;6):</b> 100 reviews (7 steps) are not enough &ndash; the model learns
 nothing (48 %). 250 give 68 %, 1000 give 83 %. The amount of data matters more than the rank.</p>
 
 <h2>6. Teaching the model new facts (invented dishwashing robot VASK-3, 22 pairs, 30 epochs)</h2>

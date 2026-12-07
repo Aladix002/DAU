@@ -141,7 +141,7 @@ the 50 steps better than a SimpleRNN. GRU is as good as LSTM with fewer paramete
 (MSE 0.020 / 0.018 vs 0.009) and the curves are unstable at the end (LN jumps around epoch 18&ndash;19). BN
 normalizes over the batch, but in an RNN the same weights are used at every time step, so the batch statistics
 don't fit well. LN would help more with long sequences or exploding activations; this network is small (20 units)
-and the series are short, so it only adds noise. LN is also the slowest model (custom Python cell, no fast
+and the series are short, so it only adds noise. LN is also slower than the plain deep RNN (custom Python cell, no fast
 kernel). The times (sec) are only rough &ndash; other trainings were running on the CPU at the same time.</p>
 <p><b>seq2seq vs seq2vec:</b> seq2seq was not better on the last-step forecast in 20 epochs. Its training
 loss (higher curves below) is the mean over <i>all</i> 50 time steps, also the first ones where the model has
@@ -166,7 +166,7 @@ Embedding &rarr; 4 causal Conv1D with dilation 1, 2, 4, 8 (+BN) &rarr; LSTM(256)
 {img(I("history_bach.history[k]"), "62%")}
 <p>Test accuracy {float(acc):.1%} for the next note. That sounds high, but the simple rule &ldquo;same note as in
 the previous chord&rdquo; already gives 77.9%, because notes are often held for several steps. So the model
-learns a real part (~4% more) on top of that. The validation accuracy is very low in the first 5 epochs: the
+learns a real part (~3.5 points more) on top of that. The validation accuracy is very low in the first 5 epochs: the
 BatchNormalization layers still have bad moving averages, which are used in evaluation. From epoch ~10 the
 model starts to overfit (train accuracy goes up, val_loss goes up), and early stopping kept the best epoch.</p>
 
@@ -179,7 +179,7 @@ Saved as <code>bach_generated_T*.wav</code> (simple sine-wave synth).</p>
 the most likely answer, so a careful sampler gets stuck. Temperature 1.5: much more movement, but voices jump
 around and cross each other, so it sounds random. Temperature 1.0 is the best compromise: the voices move in
 small steps and hold notes like in a chorale, but the model makes mistakes a composer would not (at chord ~15 the
-bass jumps above all other voices and stays there). The model only sees the last 32 chords, so there is no
+bass jumps above all other voices and stays there). The model was trained on windows of 32 chords and its convolutions look only at the last few chords, so there is no
 long-term structure (phrases, cadences).</p>
 """
 write_pdf("DAU500 Lab 5", body, "DAU500_Lab5_report.pdf")
