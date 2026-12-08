@@ -77,15 +77,54 @@ def epochs(code, snippet, start=None, stop=None):
 img = lambda b, w="100%": f'<img src="data:image/png;base64,{b}" style="width:{w}">'
 pre = lambda t: f"<pre>{html.escape(t.strip(chr(10)).rstrip())}</pre>"
 
+fig = lambda b, cap, w="100%": f'<figure>{img(b, w)}<figcaption>{cap}</figcaption></figure>'
+
+
+def epoch_vals(code, snippet):
+    """List of dicts (acc, loss, val_acc, val_loss, secs) for each epoch line of a verbose=2 fit."""
+    out = []
+    for l in text_of(code, snippet).splitlines():
+        if "val_loss" in l and "step - " in l:
+            d = {SHORT[k]: float(v) for k, v in re.findall(r"(\w+): ([\d.e+-]+)", l.split("step - ", 1)[1]) if k in SHORT}
+            d["secs"] = int(re.search(r"- (\d+)s -", l).group(1))
+            out.append(d)
+    return out
+
+
+def table(head, rows, best=None):
+    th = "".join(f"<th>{h}</th>" for h in head)
+    trs = "".join(f'<tr{" class=best" if k == best else ""}>' + "".join(f"<td>{c}</td>" for c in r) + "</tr>"
+                  for k, r in enumerate(rows))
+    return f'<table class="res"><tr>{th}</tr>{trs}</table>'
+
+
 CSS = """
-@page { size: A4; margin: 11mm 13mm; }
-body { font-family: Arial, sans-serif; font-size: 9pt; margin: 0; line-height: 1.3; }
-h1 { font-size: 13pt; margin: 0 0 1mm; } h2 { font-size: 10pt; margin: 2.4mm 0 0.8mm; break-after: avoid; }
-p { margin: 0.6mm 0; } ul { margin: 0.5mm 0; padding-left: 5mm; } li { margin: 0.3mm 0; }
-pre { font-size: 6.4pt; background: #f3f3f3; padding: 1.5mm 2mm; margin: 0.8mm 0; white-space: pre-wrap; line-height: 1.2; break-inside: avoid; }
-img { display: block; margin: 1mm auto; break-inside: avoid; }
-.cols { display: flex; gap: 3mm; } .cols pre { font-size: 6pt; } .cols > div { flex: 1; min-width: 0; }
+@page { size: A4; margin: 12mm 14mm 13mm; }
+body { font-family: Lato, "Helvetica Neue", Arial, sans-serif; font-size: 9pt; line-height: 1.38; color: #1F2937; margin: 0; }
+.head { border-bottom: 2px solid #E07A2E; padding-bottom: 1.5mm; margin-bottom: 2.5mm; display: flex; justify-content: space-between; align-items: flex-end; }
+h1 { font-size: 14pt; color: #16213A; margin: 0; }
+.sub { font-size: 8pt; color: #6B7280; }
+h2 { font-size: 10.5pt; color: #16213A; margin: 3mm 0 1.2mm; padding-left: 2mm; border-left: 3px solid #E07A2E; break-after: avoid; }
+h3 { font-size: 9pt; color: #2F5F9E; margin: 2mm 0 0.8mm; break-after: avoid; }
+p { margin: 0.8mm 0; } ul, ol { margin: 0.6mm 0; padding-left: 5mm; } li { margin: 0.4mm 0; }
+b, strong { color: #16213A; }
+pre { font-family: "DejaVu Sans Mono", monospace; font-size: 6.4pt; line-height: 1.25; background: #F4F6FA; border-left: 2px solid #2F5F9E; padding: 1.5mm 2mm; margin: 1mm 0; white-space: pre-wrap; break-inside: avoid; }
+figure { margin: 1.5mm 0; break-inside: avoid; text-align: center; }
+figure img { display: block; margin: 0 auto; }
+figcaption { font-size: 7.5pt; color: #6B7280; margin-top: 0.8mm; }
+table.res { border-collapse: collapse; width: 100%; font-size: 8pt; margin: 1.2mm 0; break-inside: avoid; }
+table.res th { background: #16213A; color: #FFFFFF; text-align: left; padding: 1mm 1.6mm; font-weight: 600; }
+table.res td { padding: 0.9mm 1.6mm; border-bottom: 0.5px solid #E5E7EB; }
+table.res tr:nth-child(even) td { background: #F9FAFB; }
+table.res tr.best td { background: #FBEBDD; font-weight: 600; }
+.keys { display: flex; gap: 2.5mm; margin: 1.5mm 0 2mm; }
+.key { flex: 1; border: 1px solid #E3DFD4; background: #FBFAF6; border-radius: 2mm; padding: 1.4mm 2.2mm; }
+.key b { display: block; font-size: 13pt; color: #B4530F; line-height: 1.1; }
+.key span { font-size: 7.5pt; color: #4B5563; }
+.note { background: #EEF3FA; border-left: 3px solid #2F5F9E; padding: 1.5mm 2.5mm; margin: 1.5mm 0; break-inside: avoid; }
+.cols { display: flex; gap: 4mm; } .cols > div { flex: 1; min-width: 0; }
 .pb { break-before: page; }
+code { font-family: "DejaVu Sans Mono", monospace; font-size: 7.6pt; color: #16213A; }
 """
 
 
@@ -102,113 +141,183 @@ def write_pdf(title, body, pdf_name):
     os.remove(html_path)
     print("Report written:", pdf_path)
 
-XC_TEXT = ("Test accuracy {acc:.1%} after 5 epochs, although only ~10k weights (the last Dense layer) are trained "
-           "&ndash; the frozen Xception already gives good general features (edges, textures, shapes) learned on ImageNet, "
-           "so the new layer only has to learn how to combine them into 5 flower classes. From epoch 3 the validation "
-           "accuracy stays at ~88% while training accuracy keeps growing: the head is too small to learn more from these "
-           "features. My first run with SGD (lr 0.2, momentum 0.9, no decay) reached a similar accuracy (87.7%) but a test "
-           "loss of 1.05: the learning rate was too high, the weights grew and the model became over-confident, also when "
-           "wrong. Adam (lr 0.001) gave loss 0.30. Mistakes are mostly roses/tulips (similar color and shape). The next "
-           "step would be to unfreeze the top layers and fine-tune with a small learning rate, which is too slow on a CPU "
-           "(one epoch with the frozen base already takes ~2.3 min).")
 
-
-# ---------------------------------------------------------------- Lab 4 report
+# ---------------------------------------------------------------- read results from the notebook
 code = load("lab4.ipynb")
 I = lambda s, k=0: images_of(code, s)[k]
-pool_shapes = text_of(code, "max_pool = keras.layers.MaxPool2D").strip()
-cnn_sum = summary(code, "fcn = keras.Sequential(")
-cmp_txt = text_of(code, "fcn = keras.Sequential(")
-cmp_table = cmp_txt[cmp_txt.index("model | parameters"):].strip()
-fcn_log = epochs(code, "fcn = keras.Sequential(", 0, 10)
-all_ep = epochs(code, "fcn = keras.Sequential(").splitlines()
-n_fcn = int(re.search(r"FCN\s+\|\s+[\d,]+\s+\|\s+(\d+)", cmp_table).group(1))
-renum = lambda ls: "\n".join(re.sub(r"^Ep +\d+", f"Ep {i:2d}", l) for i, l in enumerate(ls, 1))
-cnn_log = renum(all_ep[n_fcn:])
-fcn_log = renum(all_ep[:n_fcn])
-per_class = text_of(code, "from sklearn.metrics import recall_score").strip()
-res_sum = summary(code, "resnet34 = build_resnet34()")
-res_out = text_of(code, "resnet34 = build_resnet34()").strip()
-res_small = epochs(code, "small_resnet = build_resnet34(") + "\n" + text_of(code, "small_resnet = build_resnet34(").strip().splitlines()[-1]
-split = text_of(code, "class_names = sorted(").strip()
-xc_sum = summary(code, "base_model = keras.applications.Xception(")
+FM = "fcn = keras.Sequential("
+
+pool = dict(re.findall(r"^(.+?)\s*:\s*(\(.*\))$", text_of(code, "max_pool = keras.layers.MaxPool2D"), re.M))
+
+cmp_txt = text_of(code, FM)
+res = {m: (p, int(n), float(s), float(a)) for m, p, n, s, a in
+       re.findall(r"^(FCN|CNN)\s+\|\s+([\d,]+)\s+\|\s+(\d+)\s+\|\s+([\d.]+)\s+\|\s+([\d.]+)$", cmp_txt, re.M)}
+ep_all = epoch_vals(code, FM)
+ep_fcn, ep_cnn = ep_all[:res["FCN"][1]], ep_all[res["FCN"][1]:]
+best = {m: min(range(len(e)), key=lambda i: e[i]["val_loss"]) for m, e in (("FCN", ep_fcn), ("CNN", ep_cnn))}
+err_ratio = (1 - res["FCN"][3]) / (1 - res["CNN"][3])
+recall = [(c, float(a), float(b)) for c, a, b in
+          re.findall(r"^(\S+)\s+\|\s+([\d.]+)\s+\|\s+([\d.]+)$", text_of(code, "from sklearn.metrics import recall_score"), re.M)]
+cnn_sum = summary(code, FM)
+
+res_plain = [ANSI.sub("", o["data"]["text/plain"]) for o in cell(code, "resnet34 = build_resnet34()").outputs
+             if "text/plain" in o.get("data", {})]
+res_total = next(re.search(r"Total params: ([\d,]+)", t).group(1) for t in res_plain if "Total params" in t)
+res_nontr = next(re.search(r"Non-trainable params: ([\d,]+)", t).group(1) for t in res_plain if "Non-trainable" in t)
+units = re.findall(r"residual_unit\S* \(ResidualUnit\)\s*│\s*\(None, (\d+), \d+, (\d+)\)\s*│\s*([\d,]+)",
+                   next(t for t in res_plain if "residual_unit" in t))
+stages = []
+for size, filt, p in units:
+    if not stages or stages[-1][1] != filt:
+        stages.append([size, filt, 0, p, p])
+    stages[-1][2] += 1
+    stages[-1][4] = p
+res_ep = epoch_vals(code, "small_resnet = build_resnet34(")
+res_line = text_of(code, "small_resnet = build_resnet34(").strip().splitlines()[-1]
+res_time = int(re.search(r"time: (\d+) s", res_line).group(1))
+res_acc = float(re.search(r"([\d.]+)$", res_line).group(1))
+
+split = dict(re.findall(r"(train|valid|test) (\d+)", text_of(code, "class_names = sorted(")))
+n_img = re.search(r"images: (\d+)", text_of(code, "class_names = sorted(")).group(1)
+xc_plain = [ANSI.sub("", o["data"]["text/plain"]) for o in cell(code, "base_model = keras.applications.Xception(").outputs
+            if "text/plain" in o.get("data", {})]
+xc_trainable = next(re.search(r"Trainable params: ([\d,]+)", t).group(1) for t in xc_plain if t.strip().startswith("Trainable"))
+xc_frozen = next(re.search(r"Non-trainable params: ([\d,]+)", t).group(1) for t in xc_plain if "Non-trainable" in t)
+xc_ep = epoch_vals(code, "history_fl = flower_model.fit(")
 xc_txt = text_of(code, "history_fl = flower_model.fit(")
-xc_log = epochs(code, "history_fl = flower_model.fit(") + "\n" + "\n".join(
-    l for l in xc_txt.splitlines() if l.startswith(("training time", "Xception")))
-xc_acc = float(re.search(r"test accuracy: ([\d.]+)", xc_txt).group(1))
-acc = {m: float(a) for m, a in re.findall(r"(FCN|CNN)\s+\|.*\|\s+([\d.]+)$", cmp_table, re.M)}
+xc_acc, xc_loss = map(float, re.search(r"test accuracy: ([\d.]+) \| test loss: ([\d.]+)", xc_txt).groups())
+xc_time = int(re.search(r"training time: (\d+) s", xc_txt).group(1))
+
+# ---------------------------------------------------------------- tables
+cmp_rows = [[m, res[m][0], res[m][1], f"{res[m][2]:.1f}", f'{e[best[m]]["val_loss"]:.4f} (ep. {best[m] + 1})',
+             f"<b>{res[m][3]:.4f}</b>" if m == "CNN" else f"{res[m][3]:.4f}"] for m, e in (("FCN", ep_fcn), ("CNN", ep_cnn))]
+gains = sorted(recall, key=lambda r: r[2] - r[1], reverse=True)
+rec_rows = [[c, f"{a:.3f}", f"{b:.3f}", f"+{100 * (b - a):.1f}"] for c, a, b in recall]
+top = max(range(len(recall)), key=lambda k: recall[k][2] - recall[k][1])
+stage_rows = [[k + 1, n, f"{s}&times;{s}&times;{f}", p1, p2] for k, (s, f, n, p1, p2) in enumerate(stages)]
+res_rows = [[i + 1, f'{e["acc"]:.4f}', f'{e["loss"]:.4f}', f'{e["val_acc"]:.4f}', f'{e["val_loss"]:.4f}', f'{e["secs"]} s']
+            for i, e in enumerate(res_ep)]
+xc_rows = [[i + 1, f'{e["acc"]:.4f}', f'{e["loss"]:.4f}', f'{e["val_acc"]:.4f}', f'{e["val_loss"]:.4f}', f'{e["secs"]} s']
+           for i, e in enumerate(xc_ep)]
+xc_best = max(range(len(xc_ep)), key=lambda i: xc_ep[i]["val_acc"])
+EP_HEAD = ["Epoch", "Train acc", "Train loss", "Val acc", "Val loss", "Time"]
 
 body = f"""
-<h1>DAU500 Lab 4 &ndash; Convolutional Neural Networks</h1>
-<p>Filip Botlo &middot; Python 3.11, TensorFlow/Keras, CPU</p>
+<div class="head"><h1>DAU500 Lab 4 &mdash; Convolutional Neural Networks</h1>
+<div class="sub">Filip Botlo &middot; Python 3.11, TensorFlow/Keras, CPU only</div></div>
 
-<h2>Task 1 &ndash; Convolution and pooling</h2>
-<p>Two photos, converted to grayscale, and 4 hand-made 7&times;7 filters applied with <code>tf.nn.conv2d</code>
-(padding SAME, stride 1).</p>
-{img(I("china, flower = load_sample_image"))}
-<p>The vertical-line filter (a column of 1s) makes vertical structures stronger and blurs horizontal ones
-(the pagoda pillars stay sharp, the roof lines get smeared); the horizontal filter does the opposite. The blur
-filter averages a 7&times;7 window. The Sobel filter keeps only places where brightness changes from left to
-right &ndash; edges; flat areas (sky, background) become black. This is exactly what a CNN layer does, only
-there the filter values are learned.</p>
-{pre(pool_shapes)}
-{img(I("max_pool = keras.layers.MaxPool2D"), "82%")}
-<p><b>Max pooling</b> keeps the strongest value in each 2&times;2 block: the image has half the width and height
-(4&times; less data), but bright thin lines survive. <b>Average pooling</b> takes the mean, so the result is
-smoother and thin details get weaker. <b>Depth-wise pooling</b> takes the max over the 4 feature maps in every
-pixel (4 channels &rarr; 1, size stays): the output shows, for each pixel, the strongest of the 4 filters. Here
-the line filters win almost everywhere (they sum 7 pixels), so it looks like the line maps. Pooling gives a bit
-of invariance to small shifts and reduces computation.</p>
+<div class="keys">
+<div class="key"><b>{res['CNN'][3]:.2%}</b><span>CNN test accuracy on Fashion MNIST (FCN: {res['FCN'][3]:.2%})</span></div>
+<div class="key"><b>{err_ratio:.1f}&times;</b><span>fewer test errors with the CNN than with the fully connected net</span></div>
+<div class="key"><b>{res_total}</b><span>parameters in my ResNet-34 (16 residual units)</span></div>
+<div class="key"><b>{xc_acc:.2%}</b><span>flower test accuracy with frozen Xception, only {xc_trainable} weights trained</span></div>
+</div>
 
-<h2>Task 2 &ndash; Fashion MNIST: CNN vs fully connected network</h2>
-<div class="cols"><div>
-{pre(cnn_sum)}
+<h2>1 &nbsp;Convolution and pooling by hand</h2>
+<p>A <b>convolution</b> slides a small grid of numbers (a <i>filter</i>) over the image. At each position it multiplies
+the filter with the pixels under it and adds everything up; the result is a new image, a <b>feature map</b>, that is bright
+where the filter&rsquo;s pattern appears. The <b>stride</b> is the step size of the filter (1 = every pixel, 2 = every second
+pixel, so half the size). <b>Padding</b> &ldquo;SAME&rdquo; adds zeros around the border so the output keeps the input size;
+&ldquo;VALID&rdquo; adds nothing, so the output gets smaller. I made 4 filters of size 7&times;7 by hand and applied them with
+<code>tf.nn.conv2d(gray, filters, strides=1, padding="SAME")</code> to two grayscale photos: output <b>{pool['feature maps']}</b>
+&ndash; same 427&times;640 size, one channel per filter.</p>
+{fig(I("china, flower = load_sample_image"),
+     "Figure 1. Two photos (left) and the feature maps of my 4 filters (bright = strong answer). The <b>vertical-line</b> filter "
+     "(a column of 1s) keeps the pagoda pillars and smears the roof lines; the <b>horizontal-line</b> filter does the opposite; "
+     "<b>blur</b> (all 1/49) averages the window; <b>Sobel</b> is black on flat sky and background and bright only on edges. "
+     "Each filter detects one simple pattern &ndash; a CNN layer does the same with learned filters.")}
+<div class="cols"><div style="flex:1.9">
+{fig(I("max_pool = keras.layers.MaxPool2D"),
+     "Figure 2. Columns 1&ndash;3: a 120&times;120 crop of the vertical-line map and the same area after 2&times;2 max and average "
+     "pooling (each pixel is now a 2&times;2 block). Max pooling keeps the thin bright lines; average pooling makes them softer. "
+     "Column 4: depth-wise max over the 4 maps.")}
 </div><div>
-{pre("FCN (Flatten-300-100-10)" + chr(10) + fcn_log)}
-{pre("CNN" + chr(10) + cnn_log)}
-</div></div>
-<div class="cols"><div>
-{pre(cmp_table)}
-{pre(per_class)}
-</div><div>
-{img(I("fig, ax = plt.subplots(1, 2, figsize=(10, 3.2))"))}
-</div></div>
-<p>The CNN is clearly better: {acc['CNN']:.1%} vs {acc['FCN']:.1%} test accuracy (~{(1 - acc['FCN']) / (1 - acc['CNN']):.1f}&times; fewer errors).
-The FCN starts to overfit early (validation loss goes up while training loss goes down). The CNN uses the 2-D
-structure: the same small filters slide over the whole image, so it learns local patterns (edges, collar,
-sleeves) and finds them anywhere. The biggest gains are for the classes that look alike: Coat (+14%) and T-shirt (+12%);
-Shirt is still the hardest class for both (it looks like T-shirt, Pullover and Coat). The price is speed: ~9&times; longer per epoch on the CPU, although the number of parameters is similar
-&ndash; most of the computation is in the convolutions (each filter is applied at every
-pixel), not in the weights. (Times are a bit higher than normal, other trainings ran on the CPU at the same time.)</p>
-
-<h2>Task 3 &ndash; ResNet-34</h2>
-<div class="cols"><div>
-{pre(res_sum)}
-</div><div>
-{pre(res_out)}
-<p>Built as in the book: 7&times;7 conv (stride 2) + max pool, then <b>16 residual units</b> (3&times;64, 4&times;128,
-6&times;256, 3&times;512 filters; 33 conv layers + the dense layer = 34). Every unit = 2 conv layers with BN and
-ReLU, and a skip connection that adds the input to the output (1&times;1 conv when the size changes). The skip
-connections let the gradient flow directly back through the network, so even a very deep net can be trained.</p>
-{pre(res_small)}
-<p>A quick check (only 2 epochs on 10,000 Fashion MNIST images at 32&times;32, because training ~21M parameters on
-a CPU is very slow) shows that the network really learns.</p>
+<p><b>Pooling</b> also slides a window over the map, but it has no weights: <b>max pooling</b> keeps the largest value of each
+2&times;2 block, <b>average pooling</b> the mean. With stride 2 the map gets half as high and wide (4&times; less data), which saves
+computation and gives some tolerance to small shifts. <b>Depth-wise pooling</b> (my own <code>DepthMaxPool</code> layer) takes
+the max over the channels instead.</p>
+{table(["Operation", "Output shape"], [["feature maps", pool["feature maps"]], ["max pool 2&times;2", pool["max pooling 2x2"]],
+                                       ["avg pool 2&times;2", pool["avg pooling 2x2"]], ["depth-wise (4&rarr;1)", pool["depth-wise pool 4"]]])}
+<p>427 &rarr; 213 because &ldquo;valid&rdquo; pooling drops the last odd row. The depth-wise map looks like a normal photo: the
+line filters (sum of 7 pixels) give the biggest values, so they win in almost every pixel.</p>
 </div></div>
 
-<h2>Task 4 &ndash; Transfer learning: Xception on tf_flowers</h2>
-{pre(split)}
-<p>Pre-processing: each JPEG is decoded and resized to 224&times;224, then <code>xception.preprocess_input</code>
-scales pixels to [-1, 1] (the way Xception was trained on ImageNet). Training images are also randomly flipped.
-The base model is loaded without its ImageNet classifier (<code>include_top=False</code>) and <b>frozen</b>
-(<code>trainable = False</code>); only the new head (global average pooling + Dense 5 softmax) is trained.</p>
+<h2 class="pb">2 &nbsp;Fashion MNIST: CNN vs fully connected network</h2>
+<p>Both nets get the same data (55,000 train / 5,000 validation / 10,000 test images, 28&times;28), the Nadam optimizer and
+<code>EarlyStopping(patience=3, restore_best_weights=True)</code>. The <b>FCN</b> (Flatten &rarr; 300 &rarr; 100 &rarr; 10) sees the image
+as a flat list of 784 numbers. The <b>CNN</b> uses two blocks Conv&nbsp;3&times;3 &rarr; Conv&nbsp;3&times;3 &rarr; MaxPool (32 and 64 filters,
+&ldquo;same&rdquo; padding, 28 &rarr; 14 &rarr; 7), then Dense 128 + Dropout 0.5.</p>
 <div class="cols"><div>
-{pre(xc_sum)}
+{pre("CNN" + chr(10) + cnn_sum)}
 </div><div>
-{pre(xc_log)}
+{table(["Model", "Params", "Epochs", "s/epoch", "Best val loss", "Test acc"], cmp_rows, best=1)}
+<p>The CNN reaches <b>{res['CNN'][3]:.4f}</b> vs {res['FCN'][3]:.4f}: the test error falls from {1 - res['FCN'][3]:.1%} to
+{1 - res['CNN'][3]:.1%} ({err_ratio:.1f}&times; fewer mistakes). Its 4 conv layers have only 64,992 weights &ndash; the Dense 128 layer
+alone has 401,536 &ndash; because a 3&times;3 filter reuses the same weights at every position (<b>weight sharing</b>). The price is
+time: {res['CNN'][2]:.1f} s vs {res['FCN'][2]:.1f} s per epoch (~{res['CNN'][2] / res['FCN'][2]:.0f}&times;), since every filter is computed at
+every pixel. Both nets stopped after 10 epochs and restored the epoch-7 weights.</p>
 </div></div>
-{img(I("fig, ax = plt.subplots(1, 2, figsize=(9, 3))"), "62%")}
-{img(I("fig, ax = plt.subplots(1, 2, figsize=(9, 3))", 1))}
-<p>XC_TEXT</p>
+<div class="cols"><div style="flex:1.6">
+{fig(I("fig, ax = plt.subplots(1, 2, figsize=(10, 3.2))"),
+     "Figure 3. Loss (left) and accuracy (right) per epoch; dotted = training, solid = validation. The CNN validation loss (red) "
+     f"stays far below the FCN (orange) in every epoch. The FCN overfits: its training loss keeps falling while its validation loss rises "
+     f"again after epoch 7. After one epoch the CNN already has {ep_cnn[0]['val_acc']:.4f} validation accuracy, more than the FCN ever reaches "
+     f"({max(e['val_acc'] for e in ep_fcn):.4f}).")}
+</div><div>
+{table(["Class", "FCN", "CNN", "Gain"], rec_rows, best=top)}
+</div></div>
+<p><b>Recall per class</b> (share of each class&rsquo;s test images classified correctly): the CNN is better on every class. The biggest
+gains are for {gains[0][0]} (+{100 * (gains[0][2] - gains[0][1]):.1f} points) and {gains[1][0]} (+{100 * (gains[1][2] - gains[1][1]):.1f}),
+which look like other upper-body clothes and need local details (collar, zip, sleeves). Shirt stays the hardest class for both nets.</p>
+
+<h2>3 &nbsp;ResNet-34 with a custom ResidualUnit</h2>
+<div class="cols"><div>
+<p>A <b>residual unit</b> has a main path Conv&nbsp;3&times;3 &rarr; BatchNorm &rarr; ReLU &rarr; Conv&nbsp;3&times;3 &rarr; BatchNorm, and a
+<b>skip connection</b>: the input is added to the output, <code>relu(F(x) + x)</code>. So the unit only learns the <i>difference</i> to
+its input, and during training the gradient can flow straight back through the &ldquo;+&nbsp;x&rdquo; path without fading. That is why
+34 layers can be trained. When a new stage starts (stride 2, twice the filters), <i>x</i> and <i>F(x)</i> have different shapes, so the
+skip path gets a 1&times;1 conv with stride 2. ResNet-34 = Conv 7&times;7 (stride 2) + MaxPool, 16 units, global average pooling and a
+Dense softmax: 1 + 16&times;2 + 1 = 34 layers, <b>{res_total}</b> parameters ({res_nontr} non-trainable BatchNorm statistics).
+Two random 224&times;224 images give an output (2, 1000) whose rows sum to 1.</p>
+</div><div>
+{table(["Stage", "Units", "Output", "1st unit", "Other units"], stage_rows)}
+<p>The size halves and the filters double at each stage. The first unit of a stage has fewer weights, because its first conv
+gets only half as many input channels.</p>
+</div></div>
+<p><b>Training check</b> (2 epochs, 10,000 Fashion MNIST images resized to 32&times;32&times;3, Nadam):</p>
+{table(EP_HEAD, res_rows)}
+<p>The loss falls, so the network learns: test accuracy <b>{res_acc:.4f}</b> on 2,000 images after {res_time} s. The weak validation
+score after epoch 1 is probably due to BatchNorm moving averages that had not settled yet. A full training is not practical on a CPU.</p>
+
+<h2 class="pb">4 &nbsp;Transfer learning: frozen Xception on tf_flowers</h2>
+<p><b>Transfer learning</b> reuses a network trained on a big dataset. Xception learned general features (edges, textures, shapes) on
+ImageNet; I load it without its 1000-class classifier (<code>include_top=False</code>), <b>freeze</b> it (<code>trainable = False</code>)
+and add a new head: global average pooling (7&times;7&times;2048 &rarr; 2048) and Dense 5 softmax. Only {xc_trainable} weights are trained;
+{xc_frozen} stay fixed. Data: {n_img} photos in 5 classes, shuffled once with seed 42 and split without overlap into
+<b>{split['train']} train / {split['valid']} validation / {split['test']} test</b>. Images are resized to 224&times;224 and scaled to [&minus;1, 1] with
+<code>xception.preprocess_input</code> (as in the original training); training images are also randomly flipped.</p>
+<div class="cols"><div style="flex:0.85">
+{table(EP_HEAD, xc_rows, best=xc_best)}
+<p>Adam (lr 0.001), 5 epochs, {xc_time} s. Test accuracy <b>{xc_acc:.4f}</b>, test loss <b>{xc_loss:.4f}</b>. Validation accuracy is
+{xc_ep[0]['val_acc']:.4f} after one epoch and stays near 0.88 from epoch 3, while training accuracy keeps rising.</p>
+</div><div>
+{fig(I("fig, ax = plt.subplots(1, 2, figsize=(9, 3))"),
+     "Figure 4. Loss and accuracy per epoch (blue = training, orange = validation). Validation flattens after epoch 3; the gap stays "
+     "small, so there is no strong overfitting, but the small head has learned most of what it can from the frozen features.")}
+</div></div>
+{fig(I("fig, ax = plt.subplots(1, 2, figsize=(9, 3))", 1),
+     "Figure 5. Eight test photos with the predicted class and its probability (green = correct, red = wrong). 6 of 8 are correct, "
+     "mostly with high confidence (daisy 99% and 100%). Both mistakes are pink flowers predicted as tulips (76% and 33%) &ndash; "
+     "similar colour and shape, and the 33% shows the model was unsure.")}
+{table(["Optimizer (head only)", "Test accuracy", "Test loss", "Comment"],
+       [["SGD, lr 0.2, momentum 0.9 (first run)", "0.877", "1.05", "learning rate too high &rarr; over-confident, also when wrong"],
+        ["Adam, lr 0.001", f"{xc_acc:.4f}", f"{xc_loss:.4f}", "similar accuracy, much better calibrated"]], best=1)}
+
+<div class="note"><b>Conclusion.</b> A convolution is a small filter slid over the image; padding and stride control the output size,
+and pooling shrinks the maps while keeping the strongest (max) or average signal. On Fashion MNIST a CNN clearly beats a fully
+connected net ({res['CNN'][3]:.2%} vs {res['FCN'][3]:.2%}) thanks to local filters and weight sharing, at about {res['CNN'][2] / res['FCN'][2]:.0f}&times;
+the compute. Skip connections make a 34-layer ResNet trainable, but it is too slow to train fully on a CPU. Transfer learning is the most
+efficient: a frozen Xception plus {xc_trainable} new weights reaches {xc_acc:.2%} on 5 flower classes in 5 epochs. The next step would be
+fine-tuning the top Xception layers with a small learning rate, which needs a GPU.</div>
 """
-body = body.replace("XC_TEXT", XC_TEXT.format(acc=xc_acc))
 write_pdf("DAU500 Lab 4", body, "DAU500_Lab4_report.pdf")
